@@ -20,6 +20,9 @@ exclude /tmp/
 exclude /lost+found/
 exclude /docker/
 exclude /staging/
+# Time Machine writes its sparsebundle bands during syncs; the churn caused
+# repeated soft-error sync failures (Dec 16 2026). TM is its own backup.
+exclude /backups/time-machine/
 exclude /torrents
 exclude /.Trash-1000/
 exclude /media/torrents/
