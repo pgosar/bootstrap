@@ -24,8 +24,10 @@ configure_service_files() {
     run sed -i -e "s/__STATE_USER__/$PC_USER/g" "$(target_path /etc/systemd/system/workstation-state-recorder.service)"
     run install -Dm 0644 "$PC_ROOT/config/workstation-state/workstation-state-recorder.timer" "$(target_path /etc/systemd/system/workstation-state-recorder.timer)"
     target_run install -d -m 0750 -o "$PC_USER" -g "$PC_USER" /var/lib/workstation-state /var/lib/workstation-state/pc
+    run install -Dm 0644 "$PC_ROOT/config/kdeconnect/kdeconnectd.service" "$(target_path /home/$PC_USER/.config/systemd/user/kdeconnectd.service)"
+    target_run chown "$PC_USER:$PC_USER" "/home/$PC_USER/.config/systemd/user/kdeconnectd.service"
     target_run runuser -u "$PC_USER" -- systemctl --user daemon-reload
-    target_run runuser -u "$PC_USER" -- systemctl --user enable nas-clipboard-pull.service nas-clipboard-publish.service
+    target_run runuser -u "$PC_USER" -- systemctl --user enable nas-clipboard-pull.service nas-clipboard-publish.service kdeconnectd.service
   fi
 }
 
