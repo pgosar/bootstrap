@@ -45,6 +45,10 @@ configure_operations_basics() {
   copy_with_backup "$NAS_ROOT/config/tmpfiles.d/nas-uptime.conf" "$(target_path /etc/tmpfiles.d/nas-uptime.conf)"
   copy_with_backup "$NAS_ROOT/config/nas-notify" "$(target_path /usr/local/sbin/nas-notify)"
   run chmod 0755 "$(target_path /usr/local/sbin/nas-notify)"
+  # Alert log Casper reads over SSH; group-writable for the nas group.
+  ensure_dir "$(target_path /var/lib/nas-alerts)"
+  run chown "root:$NAS_GROUP" "$(target_path /var/lib/nas-alerts)"
+  run chmod 2775 "$(target_path /var/lib/nas-alerts)"
   copy_with_backup "$NAS_ROOT/config/nas-weekly-digest" "$(target_path /usr/local/sbin/nas-weekly-digest)"
   run chmod 0755 "$(target_path /usr/local/sbin/nas-weekly-digest)"
   copy_with_backup "$NAS_ROOT/config/systemd/nas-weekly-digest.service" "$(target_path /etc/systemd/system/nas-weekly-digest.service)"

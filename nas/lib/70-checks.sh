@@ -1142,6 +1142,8 @@ check_common_services() {
     check_fail "nas-notify helper is executable"
   fi
   check_file_contains_literal "$(target_path /usr/local/sbin/nas-notify)" "NAS_NOTIFY_DISCORD_WEBHOOK_URL" "nas-notify has Discord delivery configured"
+  check_file_contains_literal "$(target_path /usr/local/sbin/nas-notify)" "NAS_NOTIFY_HA_TOKEN" "nas-notify has Home Assistant delivery configured"
+  check_path_exists "$(target_path /var/lib/nas-alerts)"
   check_path_exists "$(target_path /usr/local/sbin/nas-weekly-digest)"
   check_path_exists "$(target_path /etc/systemd/system/nas-weekly-digest.service)"
   check_path_exists "$(target_path /etc/systemd/system/nas-weekly-digest.timer)"
