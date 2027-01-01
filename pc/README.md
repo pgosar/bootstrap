@@ -60,7 +60,9 @@ The PC bootstrap mirrors the current host shape:
 * Btrfs root subvolumes for `@`, `@home`, `@root`, `@srv`, `@cache`, `@tmp`, and `@log`
 * `amd-ucode`
 * The CachyOS pacman repos (znver4) with the `linux-cachyos` + `linux-cachyos-lts`
-  kernels and their NVIDIA open modules
+  kernels; the NVIDIA driver is the pinned AUR 595 production DKMS set
+  (`aur-packages.txt`, held in `IgnorePkg`) because 615/620 broke
+  suspend/resume
 * the host package set from `packages.txt` + `aur-packages.txt` (kept at parity
   with the live host: every change to the PC ships as a bootstrap commit)
 * system services such as NetworkManager, libvirt, plasmalogin, ufw, avahi,

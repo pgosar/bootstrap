@@ -41,11 +41,11 @@ BOOTLOADER="grub"
 GRUB_BOOTLOADER_ID="cachyos"
 KERNEL_PACKAGE="linux-cachyos"
 KERNEL_HEADERS_PACKAGE="linux-cachyos-headers"
+# No per-kernel NVIDIA module packages: the driver is the pinned AUR
+# 595 production DKMS set in aur-packages.txt (615/620 broke resume).
 KERNEL_EXTRA_PACKAGES=(
   linux-cachyos-lts
   linux-cachyos-lts-headers
-  linux-cachyos-nvidia-open
-  linux-cachyos-lts-nvidia-open
 )
 CACHYOS_VARIANT="znver4"
 CACHYOS_KEY_FPR="882DCFE48E2051D48E2562ABF3B607488DB35A47"

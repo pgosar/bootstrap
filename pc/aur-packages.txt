@@ -13,3 +13,14 @@ python-pywal 3.3.0-11
 spicetify-bin 2.45.3-1
 spotify 1:1.2.96.518-2
 wl-gammarelay-rs 1.0.1-1
+# NVIDIA stays on the 595 production branch: 615/620 broke
+# suspend/resume, 595.104.02 resumes clean. Held via IgnorePkg
+# in pacman.conf (see set_pacman_conf_basics); do not bump
+# without a suspend/resume test. Trade-off: no NVENC (needs
+# driver 610+), transcodes use CPU encoding. nvidia-settings
+# has no 595 build and is intentionally absent.
+lib32-nvidia-production-utils 595.104.02-1
+lib32-opencl-nvidia-production 595.104.02-1
+nvidia-production-open-dkms 595.104.02-1
+nvidia-production-utils 595.104.02-1
+opencl-nvidia-production 595.104.02-1

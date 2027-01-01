@@ -15,11 +15,13 @@ set_pacman_conf_basics() {
   fi
   sed -i '/^\#\[multilib\]/{s/^#//;n;s/^#//;}' "$pacman_conf"
   # Mirror the live [options]: Spotify stays held at its pinned build,
-  # and the output options match what the live machine uses.
+  # the NVIDIA 595 production set stays held (615/620 broke
+  # suspend/resume), and the output options match the live machine.
+  local ignore_pkg="spotify nvidia-production-utils lib32-nvidia-production-utils opencl-nvidia-production lib32-opencl-nvidia-production nvidia-production-open-dkms"
   if grep -Eq '^[#[:space:]]*IgnorePkg[[:space:]]*=' "$pacman_conf"; then
-    sed -i 's/^[#[:space:]]*IgnorePkg[[:space:]]*=.*/IgnorePkg = spotify/' "$pacman_conf"
+    sed -i "s/^[#[:space:]]*IgnorePkg[[:space:]]*=.*/IgnorePkg = $ignore_pkg/" "$pacman_conf"
   else
-    sed -i 's/^\[options\]/[options]\nIgnorePkg = spotify/' "$pacman_conf"
+    sed -i "s/^\[options\]/[options]\nIgnorePkg = $ignore_pkg/" "$pacman_conf"
   fi
   local opt
   for opt in Color ILoveCandy VerbosePkgLists DisableDownloadTimeout; do
