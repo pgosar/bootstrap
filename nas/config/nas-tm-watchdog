@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+# Watch the Time Machine bundle on the NAS and alert before it breaks.
+#
+# The Dec 2026 failure was silent for a month: pruning never worked, the
+# bundle hit its 400 GiB Samba cap, and Time Machine thinned everything.
+# This checks the things the NAS can see on its own, every hour:
+#   - the bundle exists and is not empty
+#   - the bundle is under 80% of the 400 GiB cap
+#   - something was written to the bundle in the last 48 hours
+# The MacBook watchdog covers listbackups and pruning, which only the
+# Mac can see. Alerts go through nas-tm-alert, once per condition, so a
+# stuck condition sends one message instead of one an hour.
+#
+# Stale-write alerts are skipped while the MacBook watchdog reports the
+# Mac is away from home: no backups then is expected, not a failure.
+set -uo pipefail
+
+TM_DIR="${NAS_TM_DIR:-/data/backups/time-machine}"
+CAP_BYTES="${NAS_TM_CAP_BYTES:-429496729600}"
+SIZE_ALERT_PCT="${NAS_TM_SIZE_ALERT_PCT:-80}"
+SIZE_CLEAR_PCT="${NAS_TM_SIZE_CLEAR_PCT:-78}"
+STALE_SECONDS="${NAS_TM_STALE_SECONDS:-172800}"
+STATE_DIR="${NAS_TM_ALERT_STATE_DIR:-/var/lib/nas-tm-watchdog}"
+ALERT_CMD="${NAS_TM_ALERT_CMD:-/usr/local/sbin/nas-tm-alert}"
+NOW="${NAS_TM_NOW_EPOCH:-$(date +%s)}"
+
+install -d -m 0755 "$STATE_DIR"
+bad=0
+issues=()
+
+alert() { "$ALERT_CMD" "$1" "$2" || echo "nas-tm-watchdog: alert $1 failed to send" >&2; }
+clear_alert() { "$ALERT_CMD" --clear "$1" "$2" || true; }
+
+bundle=""
+for candidate in "$TM_DIR"/*.sparsebundle; do
+  [ -d "$candidate" ] && bundle="$candidate" && break
+done
+
+if [ -z "$bundle" ]; then
+  bad=1
+  issues+=("bundle-missing")
+  alert bundle-missing "Time Machine: no sparsebundle found in $TM_DIR on the NAS. Backups have nowhere to go."
+else
+  clear_alert bundle-missing "Time Machine: the backup bundle is back in $TM_DIR."
+
+  size_bytes="$(du -sb "$bundle" | cut -f1)"
+  size_pct_tenths=$((size_bytes * 1000 / CAP_BYTES))
+  size_pct="$((size_pct_tenths / 10)).$((size_pct_tenths % 10))"
+  size_gib=$((size_bytes / 1073741824))
+  cap_gib=$((CAP_BYTES / 1073741824))
+  if [ "$size_bytes" -gt $((CAP_BYTES * SIZE_ALERT_PCT / 100)) ]; then
+    bad=1
+    issues+=("bundle-size")
+    alert bundle-size "Time Machine: bundle is ${size_gib} GiB, ${size_pct}% of its ${cap_gib} GiB cap. Check pruning on the MacBook (/var/log/tm-keep-two.log) before it fills and thins snapshots."
+  elif [ "$size_bytes" -le $((CAP_BYTES * SIZE_CLEAR_PCT / 100)) ]; then
+    clear_alert bundle-size "Time Machine: bundle is back to ${size_gib} GiB (${size_pct}% of cap)."
+  fi
+
+  if [ "$size_bytes" -lt 1048576 ]; then
+    bad=1
+    issues+=("bundle-empty")
+    alert bundle-empty "Time Machine: bundle $bundle is nearly empty (${size_bytes} bytes). The backup history may be gone."
+  else
+    clear_alert bundle-empty "Time Machine: bundle size looks normal again (${size_gib} GiB)."
+  fi
+
+  newest_mtime="$(find "$bundle" -type f -printf '%T@\n' 2>/dev/null | awk -F. '$1 > max { max = $1 } END { print max + 0 }')"
+  newest_mtime="${newest_mtime:-0}"
+  age_seconds=$((NOW - newest_mtime))
+  age_hours=$((age_seconds / 3600))
+
+  mac_away=0
+  if [ -f "$STATE_DIR/mac-heartbeat" ]; then
+    read -r heartbeat_epoch heartbeat_state < "$STATE_DIR/mac-heartbeat" || true
+    if [ "${heartbeat_state:-}" = "away" ] && [ $((NOW - ${heartbeat_epoch:-0})) -lt 10800 ]; then
+      mac_away=1
+    fi
+  fi
+
+  if [ "$age_seconds" -gt "$STALE_SECONDS" ] && [ "$mac_away" -eq 0 ]; then
+    bad=1
+    issues+=("bundle-stale")
+    alert bundle-stale "Time Machine: nothing written to the bundle in ${age_hours} hours (limit $((STALE_SECONDS / 3600))h). The MacBook may not be backing up."
+  elif [ "$age_seconds" -le "$STALE_SECONDS" ]; then
+    clear_alert bundle-stale "Time Machine: backups are being written again (last write ${age_hours}h ago)."
+  fi
+fi
+
+# Status file so Casper can read the last check without journal digging.
+issues_json="$(printf '%s\n' "${issues[@]:-}" | jq -Rn '[inputs | select(length > 0)]')"
+jq -n \
+  --arg checked_at "$(date -u -d "@$NOW" +%FT%TZ 2>/dev/null || date -u +%FT%TZ)" \
+  --arg bundle "$bundle" \
+  --argjson healthy "$([ "$bad" -eq 0 ] && echo true || echo false)" \
+  --argjson issues "$issues_json" \
+  '{checked_at: $checked_at, healthy: $healthy, bundle: $bundle, issues: $issues}' \
+  > "$STATE_DIR/status.json.tmp" && mv "$STATE_DIR/status.json.tmp" "$STATE_DIR/status.json"
+
+if [ "$bad" -eq 0 ]; then
+  echo "nas-tm-watchdog: healthy"
+else
+  echo "nas-tm-watchdog: issues: ${issues[*]}" >&2
+fi
+exit "$bad"

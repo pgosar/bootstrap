@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+"""Send one Time Machine alert to Pranay, once per condition.
+
+This is the single place Time Machine alerts leave the NAS, so the
+delivery channel can be repointed here without touching the watchdogs.
+Today it pushes to the iPhone through Home Assistant and also posts to
+the existing Discord homelab channel through nas-notify. Either one
+succeeding counts as delivered.
+
+Usage:
+  nas-tm-alert KEY MESSAGE          alert once until cleared
+  nas-tm-alert --clear KEY MESSAGE  send a recovery note if KEY was alerting
+  nas-tm-alert --heartbeat STATE    record the MacBook state (home or away)
+  nas-tm-alert --test MESSAGE       send now, ignoring alert state
+
+State lives in /var/lib/nas-tm-watchdog. Set NAS_TM_ALERT_DRY_RUN=1 to
+print what would be sent instead of sending it (tests).
+"""
+import json
+import os
+import subprocess
+import sys
+import time
+import urllib.request
+
+STATE_DIR = os.environ.get("NAS_TM_ALERT_STATE_DIR", "/var/lib/nas-tm-watchdog")
+DRY_RUN = os.environ.get("NAS_TM_ALERT_DRY_RUN") == "1"
+HA_BASE = os.environ.get("NAS_TM_HA_BASE", "http://127.0.0.1:8123")
+HA_AUTH = os.environ.get(
+    "NAS_TM_HA_AUTH",
+    "/data/docker/compose/homeassistant/config/.storage/auth",
+)
+HA_NOTIFY_SERVICE = os.environ.get(
+    "NAS_TM_HA_NOTIFY_SERVICE", "mobile_app_pranays_iphone"
+)
+NAS_NOTIFY = os.environ.get("NAS_TM_NAS_NOTIFY", "/usr/local/sbin/nas-notify")
+
+
+def state_path(key):
+    safe = "".join(c if c.isalnum() or c in "-_" else "-" for c in key)
+    return os.path.join(STATE_DIR, "alert-" + safe)
+
+
+def send_ha(title, message):
+    with open(HA_AUTH) as f:
+        data = json.load(f)
+    tokens = data.get("data", {}).get("refresh_tokens", [])
+    rt = next(
+        (t for t in tokens if t.get("client_id") == "https://home-assistant.io/iOS"),
+        None,
+    )
+    if not rt:
+        raise RuntimeError("no iOS refresh token in HA auth store")
+    body = (
+        "grant_type=refresh_token"
+        f"&refresh_token={rt['token']}"
+        "&client_id=https://home-assistant.io/iOS"
+    ).encode()
+    req = urllib.request.Request(
+        HA_BASE + "/auth/token",
+        data=body,
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+    )
+    with urllib.request.urlopen(req, timeout=15) as r:
+        access = json.load(r)["access_token"]
+    payload = json.dumps({"title": title, "message": message}).encode()
+    req = urllib.request.Request(
+        f"{HA_BASE}/api/services/notify/{HA_NOTIFY_SERVICE}",
+        data=payload,
+        headers={
+            "Authorization": f"Bearer {access}",
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=15) as r:
+        r.read()
+
+
+def send_discord(message):
+    subprocess.run(
+        [NAS_NOTIFY, "time-machine", message],
+        check=True,
+        timeout=30,
+        capture_output=True,
+        text=True,
+    )
+
+
+def deliver(message):
+    """Return the list of channels that accepted the message."""
+    if DRY_RUN:
+        print(f"DRY-RUN would send: {message}")
+        return ["dry-run"]
+    delivered = []
+    errors = []
+    try:
+        send_ha("Time Machine watchdog", message)
+        delivered.append("ha-mobile")
+    except Exception as e:  # keep going: Discord may still work
+        errors.append(f"ha: {e}")
+    try:
+        send_discord(message)
+        delivered.append("discord")
+    except Exception as e:
+        errors.append(f"discord: {e}")
+    for err in errors:
+        print(f"nas-tm-alert: {err}", file=sys.stderr)
+    return delivered
+
+
+def main(argv):
+    os.makedirs(STATE_DIR, exist_ok=True)
+    if not argv:
+        print(__doc__, file=sys.stderr)
+        return 2
+
+    if argv[0] == "--heartbeat":
+        state = argv[1] if len(argv) > 1 else "unknown"
+        path = os.path.join(STATE_DIR, "mac-heartbeat")
+        with open(path, "w") as f:
+            f.write(f"{int(time.time())} {state}\n")
+        print(f"heartbeat recorded: {state}")
+        return 0
+
+    if argv[0] == "--test":
+        message = " ".join(argv[1:]) or "test alert"
+        delivered = deliver(message)
+        print(f"delivered via: {', '.join(delivered) or 'nothing'}")
+        return 0 if delivered else 1
+
+    if argv[0] == "--clear":
+        if len(argv) < 3:
+            print("usage: nas-tm-alert --clear KEY MESSAGE", file=sys.stderr)
+            return 2
+        key, message = argv[1], " ".join(argv[2:])
+        path = state_path(key)
+        if not os.path.exists(path):
+            print(f"{key}: not alerting, nothing to clear")
+            return 0
+        delivered = deliver(message)
+        if not delivered:
+            print(f"{key}: recovery note not delivered, keeping state",
+                  file=sys.stderr)
+            return 1
+        os.remove(path)
+        print(f"{key}: cleared via {', '.join(delivered)}")
+        return 0
+
+    key, message = argv[0], " ".join(argv[1:])
+    if not message:
+        print("usage: nas-tm-alert KEY MESSAGE", file=sys.stderr)
+        return 2
+    path = state_path(key)
+    if os.path.exists(path):
+        print(f"{key}: already alerting, not sending again")
+        return 0
+    delivered = deliver(message)
+    if not delivered:
+        print(f"{key}: alert not delivered on any channel", file=sys.stderr)
+        return 1
+    with open(path, "w") as f:
+        f.write(f"{int(time.time())} {message}\n")
+    print(f"{key}: alerted via {', '.join(delivered)}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

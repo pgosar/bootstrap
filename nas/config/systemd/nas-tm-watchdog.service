@@ -1,0 +1,11 @@
+[Unit]
+Description=Watch the Time Machine bundle and alert on size, staleness, or loss
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/nas-tm-watchdog
+TimeoutStartSec=5min
+# Exit 1 means a condition is alerting, not that the check broke.
+SuccessExitStatus=1
