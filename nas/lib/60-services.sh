@@ -125,6 +125,7 @@ configure_operations_basics() {
   run chmod 0755 "$(target_path /usr/local/sbin/nas-url-queue-tailscale)"
   copy_with_backup "$NAS_ROOT/config/nas-clipboard-tailscale" "$(target_path /usr/local/sbin/nas-clipboard-tailscale)"
   run chmod 0755 "$(target_path /usr/local/sbin/nas-clipboard-tailscale)"
+  copy_with_backup "$NAS_ROOT/config/systemd/nas-tailscale-serve.service" "$(target_path /etc/systemd/system/nas-tailscale-serve.service)"
   copy_with_backup "$NAS_ROOT/config/systemd/nas-url-queue-notify.service" "$(target_path /etc/systemd/system/nas-url-queue-notify.service)"
   copy_with_backup "$NAS_ROOT/config/systemd/nas-url-queue-notify.path" "$(target_path /etc/systemd/system/nas-url-queue-notify.path)"
   copy_with_backup "$NAS_ROOT/config/btrfs-scrub.sh" "$(target_path /usr/local/bin/nas-btrfs-scrub)"
@@ -595,7 +596,7 @@ enable_services() {
   if [[ "$PARITY_SPINDOWN_ENABLE" == "true" ]]; then
     target_run systemctl enable nas-parity-spindown.service
   fi
-  target_run systemctl enable nas-url-queue-notify.path
+  target_run systemctl enable nas-url-queue-notify.path nas-tailscale-serve.service
   if [[ "$SNAPPER_ENABLE" == "true" ]]; then
     target_run systemctl enable snapper-timeline.timer snapper-cleanup.timer
     if [[ "$START_SERVICES" == true && "$TARGET_MODE" == "host" ]]; then
