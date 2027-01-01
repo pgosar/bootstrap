@@ -1000,6 +1000,7 @@ check_enabled_runtime_units() {
     nas-btrfs-scrub-disk3.timer
     nas-power-profile.service
     nas-url-queue-notify.path
+    nas-tailscale-serve.service
   )
   for unit in "${always_enabled[@]}"; do
     check_unit_enabled "$unit" true
@@ -1223,6 +1224,8 @@ check_common_services() {
   check_path_exists "$(target_path /usr/local/sbin/nas-url-queue-tailscale)"
   check_path_exists "$(target_path /usr/local/sbin/nas-clipboard-tailscale)"
   check_unit_enabled nas-url-queue-notify.path true
+  check_path_exists "$(target_path /etc/systemd/system/nas-tailscale-serve.service)"
+  check_unit_enabled nas-tailscale-serve.service true
   check_path_exists "$(target_path /etc/nas-notify.env.example)"
   if [[ -f "$(target_path /etc/nas-notify.env)" ]]; then
     check_pass "/etc/nas-notify.env exists"

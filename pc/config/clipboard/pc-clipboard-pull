@@ -16,13 +16,16 @@ wayland_display() {
 while true; do
   response="$(curl --silent --show-error --fail --max-time 15 "$endpoint?after=$last_id" || true)"
   if [ -n "$response" ]; then
-    id="$(jq -r '.id // empty' <<<"$response")"
-    text="$(jq -r '.text // empty' <<<"$response")"
+    # A wrong or unhealthy endpoint can answer HTML with HTTP 200; a jq
+    # parse error must skip this round, not crash-loop the service.
+    id="$(jq -r '.id // empty' <<<"$response" 2>/dev/null || true)"
+    text="$(jq -r '.text // empty' <<<"$response" 2>/dev/null || true)"
     if [ -n "$id" ] && [ -n "$text" ]; then
       if display="$(wayland_display)"; then
-        printf '%s' "$text" | WAYLAND_DISPLAY="$display" wl-copy --type text/plain
-        printf '%s\n' "$id" >"$state_file"
-        last_id="$id"
+        if printf '%s' "$text" | WAYLAND_DISPLAY="$display" wl-copy --type text/plain; then
+          printf '%s\n' "$id" >"$state_file"
+          last_id="$id"
+        fi
       fi
     fi
   fi

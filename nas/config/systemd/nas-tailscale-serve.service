@@ -1,0 +1,14 @@
+[Unit]
+Description=Re-assert Tailscale serve paths for clipboard and URL queue
+After=tailscaled.service network-online.target
+Wants=network-online.target
+Requires=tailscaled.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/nas-clipboard-tailscale
+ExecStart=/usr/local/sbin/nas-url-queue-tailscale
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
