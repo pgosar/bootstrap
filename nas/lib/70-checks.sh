@@ -990,6 +990,7 @@ check_enabled_runtime_units() {
     nas-uptime-ledger.timer
     nas-container-health-alert.timer
     nas-systemd-failure-alert.timer
+    nas-tm-watchdog.timer
     immich-album-router.timer
     nas-workstation-smart-monitor.timer
     nas-container-image-monitor.timer
@@ -1184,6 +1185,13 @@ check_common_services() {
   check_file_contains_literal "$(target_path /usr/local/sbin/nas-systemd-failure-alert)" \
     "All monitored systemd units recovered." "systemd failure monitor reports recovery transitions"
   check_unit_enabled nas-systemd-failure-alert.timer true
+  check_path_exists "$(target_path /usr/local/sbin/nas-tm-watchdog)"
+  check_path_exists "$(target_path /usr/local/sbin/nas-tm-alert)"
+  check_path_exists "$(target_path /etc/systemd/system/nas-tm-watchdog.service)"
+  check_path_exists "$(target_path /etc/systemd/system/nas-tm-watchdog.timer)"
+  check_file_contains_literal "$(target_path /usr/local/sbin/nas-tm-watchdog)" \
+    "80% of the 400 GiB cap" "Time Machine watchdog alerts before the bundle fills its cap"
+  check_unit_enabled nas-tm-watchdog.timer true
   check_path_exists "$(target_path /usr/local/sbin/nas-workstation-smart-monitor)"
   check_path_exists "$(target_path /etc/systemd/system/nas-workstation-smart-monitor.service)"
   check_path_exists "$(target_path /etc/systemd/system/nas-workstation-smart-monitor.timer)"
