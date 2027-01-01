@@ -1,26 +1,20 @@
 #!/usr/bin/env bash
-set -euo pipefail
+# Single alert path for the NAS. Every alert goes to three places:
+#   1. A local log Casper can read over SSH (the readable record).
+#   2. Home Assistant: a persistent notification plus a phone push.
+#   3. Discord, kept as a secondary copy.
+# Log and Home Assistant run first, so an alert is recorded even if
+# Discord is down. Only Discord failure makes this script exit nonzero,
+# same as before. Usage: nas-notify <component> <message...>
+set -uo pipefail
 
 readonly ENV_FILE="${NAS_NOTIFY_ENV_FILE:-/etc/nas-notify.env}"
+readonly LOG_FILE="${NAS_NOTIFY_LOG_FILE:-/var/lib/nas-alerts/alerts.jsonl}"
 
 if [[ -r "$ENV_FILE" ]]; then
   # shellcheck disable=SC1090
   source "$ENV_FILE"
 fi
-
-webhook_url="${NAS_NOTIFY_DISCORD_WEBHOOK_URL:-}"
-if [[ -z "$webhook_url" ]]; then
-  printf 'nas-notify: NAS_NOTIFY_DISCORD_WEBHOOK_URL is not configured in %s\n' "$ENV_FILE" >&2
-  exit 2
-fi
-
-case "$webhook_url" in
-  https://discord.com/api/webhooks/* | https://discordapp.com/api/webhooks/*) ;;
-  *)
-    printf 'nas-notify: configured webhook URL is not a Discord webhook\n' >&2
-    exit 2
-    ;;
-esac
 
 component="${1:-nas}"
 if (( $# > 0 )); then
@@ -44,6 +38,75 @@ fi
 
 hostname="$(hostname --short 2>/dev/null || hostname)"
 content="[$hostname][$component] $message"
+timestamp="$(date --iso-8601=seconds)"
+
+# 1. Local log, one JSON object per line.
+log_alert() {
+  local dir
+  dir="$(dirname "$LOG_FILE")"
+  mkdir -p "$dir" || return 1
+  # Keep the log readable by the nas group (Casper reads it over SSH).
+  chgrp nas "$dir" 2>/dev/null || true
+  chmod 2775 "$dir" 2>/dev/null || true
+  # Simple size cap: keep one old file, no logrotate needed.
+  if [[ -f "$LOG_FILE" ]] && (( $(stat -c %s "$LOG_FILE") > 5242880 )); then
+    mv -f "$LOG_FILE" "$LOG_FILE.1" || true
+  fi
+  jq -cn --arg ts "$timestamp" --arg host "$hostname" \
+    --arg component "$component" --arg message "$message" \
+    '{ts: $ts, host: $host, component: $component, message: $message}' \
+    >>"$LOG_FILE" || return 1
+  chgrp nas "$LOG_FILE" 2>/dev/null || true
+  chmod 0664 "$LOG_FILE" 2>/dev/null || true
+}
+if ! log_alert; then
+  printf 'nas-notify: could not write alert log %s\n' "$LOG_FILE" >&2
+fi
+
+# 2. Home Assistant persistent notification + phone push.
+# Needs NAS_NOTIFY_HA_TOKEN (a long-lived access token) in the env file.
+# The weekly digest summary skips the phone push; it is not urgent.
+ha_call() {
+  local service="$1" payload="$2"
+  printf 'header = "Authorization: Bearer %s"\n' "$NAS_NOTIFY_HA_TOKEN" |
+    curl --config - --fail --silent --show-error --max-time 15 \
+      -H 'Content-Type: application/json' \
+      --data-binary "$payload" \
+      "${NAS_NOTIFY_HA_URL:-http://127.0.0.1:8123}/api/services/$service" \
+      >/dev/null
+}
+if [[ -n "${NAS_NOTIFY_HA_TOKEN:-}" ]]; then
+  ha_payload="$(jq -cn --arg title "NAS $component" --arg message "$message" \
+    --arg id "nas-$component-$(date +%s)" \
+    '{title: $title, message: $message, notification_id: $id}')"
+  if ! ha_call "persistent_notification/create" "$ha_payload"; then
+    printf 'nas-notify: Home Assistant persistent notification failed\n' >&2
+  fi
+  if [[ "$component" != "weekly-digest" ]]; then
+    push_payload="$(jq -cn --arg title "NAS $component" \
+      --arg message "${message:0:1000}" \
+      '{title: $title, message: $message}')"
+    if ! ha_call "notify/mobile_app_pranays_iphone" "$push_payload"; then
+      printf 'nas-notify: Home Assistant phone push failed\n' >&2
+    fi
+  fi
+fi
+
+# 3. Discord, secondary copy. Failure here still exits nonzero.
+webhook_url="${NAS_NOTIFY_DISCORD_WEBHOOK_URL:-}"
+if [[ -z "$webhook_url" ]]; then
+  printf 'nas-notify: NAS_NOTIFY_DISCORD_WEBHOOK_URL is not configured in %s\n' "$ENV_FILE" >&2
+  exit 2
+fi
+
+case "$webhook_url" in
+  https://discord.com/api/webhooks/* | https://discordapp.com/api/webhooks/*) ;;
+  *)
+    printf 'nas-notify: configured webhook URL is not a Discord webhook\n' >&2
+    exit 2
+    ;;
+esac
+
 # Discord accepts at most 2,000 characters in a message.
 content="${content:0:1990}"
 payload="$(jq -cn --arg content "$content" '{content: $content}')"
